@@ -1,10 +1,22 @@
 package com.orthokey.app
 
+import android.app.AlertDialog
 import android.graphics.*
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.TextView
 import kotlin.math.abs
 
 class KeyboardView(private val service: OrthoKeyService) : View(service) {
@@ -46,111 +58,12 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     private val skinTones = listOf("🏻","🏼","🏽","🏾","🏿")
     private var defaultSkinTone = 0  // 0 = lightest (🏻)
 
-    // Full list of emojis supporting skin tone modifiers per Unicode 15.1
-    private val skinToneBase = setOf(
-        // Hands & gestures
-        "👋","🤚","🖐","✋","🖖","🫱","🫲","🫳","🫴","🫷","🫸","👌","🤌","🤏",
-        "✌","🤞","🫰","🤟","🤘","🤙","🫵","👈","👉","👆","🖕","👇","☝","👍",
-        "👎","✊","👊","🤛","🤜","👏","🙌","🫶","👐","🤲","🤝","🙏","✍","💅",
-        "🤳","💪","🦵","🦶","👂","🦻","👃",
-        // People
-        "👶","🧒","👦","👧","🧑","👱","👱‍♂️","👱‍♀️","👨","🧔","🧔‍♂️","🧔‍♀️","👩","🧓","👴","👵",
-        "🙍","🙎","🙅","🙆","💁","🙋","🧏","🙇","🤦","🤷",
-        "💆","💇","🚶","🧍","🧎","🏃","💃","🕺",
-        "🧖","🧗","🏋","🤸","⛹","🤺","🏊","🚣","🧘","🛀","🛌",
-        "👮","🕵","💂","🥷","👷","🫅","🤴","👸","👰","🤵","🎅","🤶","🦸","🦹",
-        "🧙","🧝","🧛","🧟","🧞","🧜","🧚",
-        // Additional — only actual skin-tone supporting emojis
-        "🫅","🤴","👸","👰","🤵","🎅","🤶",
-        // ZWJ gender variants also support skin tone
-        "🙍‍♂️",
-        "🙍‍♀️",
-        "🙎‍♂️",
-        "🙎‍♀️",
-        "🙅‍♂️",
-        "🙅‍♀️",
-        "🙆‍♂️",
-        "🙆‍♀️",
-        "💁‍♂️",
-        "💁‍♀️",
-        "🙋‍♂️",
-        "🙋‍♀️",
-        "🧏‍♂️",
-        "🧏‍♀️",
-        "🙇‍♂️",
-        "🙇‍♀️",
-        "🤦‍♂️",
-        "🤦‍♀️",
-        "🤷‍♂️",
-        "🤷‍♀️",
-        "🧖‍♂️",
-        "🧖‍♀️",
-        "🧗‍♂️",
-        "🧗‍♀️",
-        "🏋‍♂️",
-        "🏋‍♀️",
-        "🤸‍♂️",
-        "🤸‍♀️",
-        "⛹‍♂️",
-        "⛹‍♀️",
-        "🏊‍♂️",
-        "🏊‍♀️",
-        "🚣‍♂️",
-        "🚣‍♀️",
-        "🧘‍♂️",
-        "🧘‍♀️",
-        "🚶‍♂️",
-        "🚶‍♀️",
-        "🧎‍♂️",
-        "🧎‍♀️",
-        "🏃‍♂️",
-        "🏃‍♀️",
-        "👮‍♂️",
-        "👮‍♀️",
-        "🕵‍♂️",
-        "🕵‍♀️",
-        "💂‍♂️",
-        "💂‍♀️",
-        "👷‍♂️",
-        "👷‍♀️",
-        "👰‍♂️",
-        "👰‍♀️",
-        "🤵‍♂️",
-        "🤵‍♀️",
-        "🦸‍♂️",
-        "🦸‍♀️",
-        "🦹‍♂️",
-        "🦹‍♀️",
-        "🧙‍♂️",
-        "🧙‍♀️",
-        "🧝‍♂️",
-        "🧝‍♀️",
-        "🧛‍♂️",
-        "🧛‍♀️",
-        "🧜‍♂️",
-        "🧜‍♀️",
-        "🧚‍♂️",
-        "🧚‍♀️",
-        "🏋️‍♂️",
-        "🏋️‍♀️",
-        "⛹️‍♂️",
-        "⛹️‍♀️",
-        "🕵️‍♂️",
-        "🕵️‍♀️"
-    )
+    private val emojiData: EmojiData by lazy { EmojiDataLoader.load(context) }
+    private val emojiCategories: List<EmojiCategory> get() = emojiData.categories
+    private val skinToneBase: Set<String> get() = emojiData.skinToneBase
 
-    private fun withSkinTone(emoji: String, toneIdx: Int): String {
-        val tone = skinTones[toneIdx]
-        val zwjIdx = emoji.indexOf('‍')
-        return if (zwjIdx > 0) {
-            // ZWJ sequence: strip any FE0F before the ZWJ, insert skin tone there
-            val before = emoji.substring(0, zwjIdx).trimEnd('️')
-            before + tone + emoji.substring(zwjIdx)
-        } else {
-            // Strip trailing FE0F (emoji variation selector) before appending skin tone
-            emoji.trimEnd('️') + tone
-        }
-    }
+    private fun withSkinTone(emoji: String, toneIdx: Int): String =
+        EmojiText.withSkinTone(emoji, skinTones[toneIdx])
 
     private fun skinToneVariants(emoji: String): List<String> {
         return skinTones.indices.map { withSkinTone(emoji, it) }
@@ -159,105 +72,12 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     // -------------------------------------------------------------------------
     // Emoji data
     // -------------------------------------------------------------------------
-    data class EmojiCategory(val icon: String, val name: String, val emojis: List<String>)
-
-    private val emojiCategories = listOf(
-        EmojiCategory("🕐","Zuletzt", emptyList()),
-        EmojiCategory("😀","Smileys", listOf(
-            "😀","😃","😄","😁","😆","😅","🤣","😂","🙂","🙃","🫠","😉","😊","😇","🥰","😍","🤩","😘","😗","😙",
-            "😚","🥲","😋","😛","😜","🤪","😝","🤑","🤗","🫡","🤭","🫢","🫣","🤫","🤔","🫤","🤐","🤨","😐","😑",
-            "😶","🫥","😏","😒","🙄","😬","🫨","🤥","🫦","😌","😔","😪","🤤","😴","🥱","😷","🤒","🤕","🤢","🤮",
-            "🤧","🥵","🥶","🥴","😵","😵‍💫","🤯","🤠","🥳","🥸","😎","🤓","🧐","😕","😟","🙁","☹","😮","😯",
-            "😲","😳","🥺","🥹","😦","😧","😨","😰","😥","😢","😭","😱","😖","😣","😞","😓","😩","😫","😤","😡",
-            "😠","🤬","😈","👿","💀","☠","💩","🤡","👹","👺","👻","👽","👾","🤖",
-            "😺","😸","😹","😻","😼","😽","🙀","😿","😾"
-        )),
-        EmojiCategory("👋","Menschen", listOf(
-            "👋","🤚","🖐","✋","🖖","🫱","🫲","🫳","🫴","🫷","🫸","👌","🤌","🤏","✌","🤞","🫰","🤟","🤘","🤙",
-            "👈","👉","👆","🖕","👇","☝","🫵","👍","👎","✊","👊","🤛","🤜","👏","🙌","🫶","👐","🤲","🤝","🙏",
-            "✍","💅","🤳","💪","🦾","🦵","🦿","🦶","👂","🦻","👃","🫀","🫁","🧠","🦷","🦴","👀","👁","👅","👄",
-            "🫦","💋","👶","🧒","👦","👧","🧑","👱","👱‍♂️","👱‍♀️","👨","🧔","🧔‍♂️","🧔‍♀️","👩","🧓","👴","👵",
-            "🙍","🙍‍♂️","🙍‍♀️","🙎","🙎‍♂️","🙎‍♀️",
-            "🙅","🙅‍♂️","🙅‍♀️","🙆","🙆‍♂️","🙆‍♀️",
-            "💁","💁‍♂️","💁‍♀️","🙋","🙋‍♂️","🙋‍♀️",
-            "🧏","🧏‍♂️","🧏‍♀️","🙇","🙇‍♂️","🙇‍♀️",
-            "🤦","🤦‍♂️","🤦‍♀️","🤷","🤷‍♂️","🤷‍♀️",
-            "🧖","🧖‍♂️","🧖‍♀️","🧗","🧗‍♂️","🧗‍♀️",
-            "🏋","🏋️‍♂️","🏋️‍♀️","🤸","🤸‍♂️","🤸‍♀️",
-            "⛹","⛹️‍♂️","⛹️‍♀️","🤺","🏊","🏊‍♂️","🏊‍♀️",
-            "🚣","🚣‍♂️","🚣‍♀️","🧘","🧘‍♂️","🧘‍♀️",
-            "🛀","🛌","🚶","🚶‍♂️","🚶‍♀️","🧍","🧎","🧎‍♂️","🧎‍♀️",
-            "🏃","🏃‍♂️","🏃‍♀️","💃","🕺",
-            "👮","👮‍♂️","👮‍♀️","🕵","🕵️‍♂️","🕵️‍♀️",
-            "💂","💂‍♂️","💂‍♀️","🥷","👷","👷‍♂️","👷‍♀️",
-            "🫅","🤴","👸","👰","👰‍♂️","👰‍♀️","🤵","🤵‍♂️","🤵‍♀️",
-            "🎅","🤶","🦸","🦸‍♂️","🦸‍♀️","🦹","🦹‍♂️","🦹‍♀️",
-            "🧙","🧙‍♂️","🧙‍♀️","🧝","🧝‍♂️","🧝‍♀️",
-            "🧛","🧛‍♂️","🧛‍♀️","🧟","🧟‍♂️","🧟‍♀️",
-            "🧞","🧞‍♂️","🧞‍♀️","🧜","🧜‍♂️","🧜‍♀️",
-            "🧚","🧚‍♂️","🧚‍♀️",
-            "👫","👬","👭","💏","💑","👨‍👩‍👦","👨‍👩‍👧","👪"
-        )),
-        EmojiCategory("🐶","Tiere", listOf(
-            "🐶","🐱","🐭","🐹","🐰","🦊","🦝","🐻","🐼","🐨","🐯","🦁","🐮","🐷","🐸","🐵","🙈","🙉","🙊",
-            "🐔","🐧","🐦","🦆","🦅","🦉","🦇","🐺","🐗","🐴","🦄","🫎","🐝","🪱","🐛","🦋","🐌","🐞","🐜",
-            "🪲","🦟","🦗","🪳","🕷","🦂","🐢","🐍","🦎","🦖","🦕","🐙","🦑","🦐","🦞","🦀","🪸","🐡","🐠",
-            "🐟","🐬","🐳","🐋","🦈","🐊","🐅","🐆","🦓","🦍","🦧","🦣","🐘","🦏","🦛","🦒","🫏","🦘","🦬",
-            "🐃","🐂","🐄","🐎","🐖","🐏","🐑","🦙","🐐","🦌","🐕","🦮","🐕‍🦺","🐩","🐈","🐈‍⬛","🪶","🐓",
-            "🦃","🦤","🦚","🦜","🦩","🦢","🕊","🐇","🦡","🦫","🦦","🦥","🐁","🐀","🐿","🦔","🐾","🐉","🐲"
-        )),
-        EmojiCategory("🍎","Essen", listOf(
-            "🍇","🍈","🍉","🍊","🍋","🍌","🍍","🥭","🍎","🍏","🍐","🍑","🍒","🍓","🫐","🥝","🍅","🫒","🥥",
-            "🥑","🍆","🥔","🥕","🌽","🌶","🫑","🥒","🥬","🥦","🧄","🧅","🍄","🥜","🫘","🌰","🍞","🥐","🥖",
-            "🫓","🥨","🥯","🧀","🥚","🍳","🧈","🥞","🧇","🥓","🥩","🍗","🍖","🌭","🍔","🍟","🍕","🫔","🥪",
-            "🥙","🧆","🌮","🌯","🥗","🥘","🫕","🥫","🍝","🍜","🍲","🍛","🍣","🍱","🥟","🦪","🍤","🍙","🍚",
-            "🍘","🍥","🥮","🍢","🧁","🍰","🎂","🍮","🍭","🍬","🍫","🍿","🍩","🍪","🍯","🧃","🥤","🧋","🫖",
-            "☕","🍵","🧉","🍺","🍻","🥂","🍷","🫗","🥃","🍸","🍹","🧊","🥄","🍴","🍽","🥢","🧂"
-        )),
-        EmojiCategory("🌍","Reise", listOf(
-            "🚗","🚕","🚙","🚌","🚎","🏎","🚓","🚑","🚒","🚐","🛻","🚚","🚛","🚜","🏍","🛵","🛺","🚲","🛴",
-            "🛹","🛼","⛽","🚨","🚥","🚦","🛑","🚧","⚓","🛟","⛵","🚤","🛥","🛳","⛴","🚢","✈","🛩","🛫",
-            "🛬","🪂","💺","🚁","🚟","🚠","🚡","🛰","🚀","🛸","🪐","🌍","🌎","🌏","🌐","🗺","🧭","🏔","⛰",
-            "🌋","🗻","🏕","🏖","🏜","🏝","🏞","🏟","🏛","🏗","🧱","🛖","🏘","🏚","🏠","🏡","🏢","🏣","🏤",
-            "🏥","🏦","🏨","🏩","🏪","🏫","🏬","🏭","🏯","🏰","💒","🗼","🗽","⛪","🕌","🛕","🕍","⛩","🕋",
-            "⛲","⛺","🌁","🌃","🏙","🌄","🌅","🌆","🌇","🌉","♨","🎠","🛝","🎡","🎢","🚂","🚃","🚄","🚅"
-        )),
-        EmojiCategory("⚽","Sport", listOf(
-            "⚽","🏀","🏈","⚾","🥎","🎾","🏐","🏉","🥏","🎱","🏓","🏸","🏒","🥍","🏑","🏏","🪃","🥅","⛳",
-            "🪁","🎣","🤿","🎽","🎿","🛷","🥌","🎯","🏹","🎮","🕹","🎲","🧩","🪆","♟","🃏","🀄","🎴","🎭",
-            "🎨","🎪","🎤","🎧","🎼","🎵","🎶","🎹","🥁","🪘","🎷","🎺","🪗","🎸","🪕","🎻","🎬","🏆","🥇",
-            "🥈","🥉","🏅","🎖","🏵","🎗","🎫","🎟","🤸","⛹","🤺","🏋","🤼","🤾","🏌","🏇","🧘","🏄","🏊",
-            "🚣","🧗","🚵","🚴","🥊","🥋","⛷","🏂","🏋","🤸","⛹","🤾","🏌","🏇","🧘","🏄"
-        )),
-        EmojiCategory("💡","Objekte", listOf(
-            "📱","💻","⌨","🖥","🖨","🖱","💽","💾","💿","📀","📷","📸","📹","🎥","📽","📞","☎","📟","📠","📺",
-            "📻","🧭","⏱","⏰","🕰","⌚","📡","🔋","🪫","🔌","💡","🔦","🕯","🪔","🧯","💰","💴","💵","💸",
-            "💳","🪙","💎","⚖","🔧","🪛","🔨","⚒","🛠","⛏","🪚","🔩","🪤","🧲","🔫","💣","🪓","🔪","🗡",
-            "🛡","🔑","🗝","🔐","🔏","🔒","🔓","🚪","🪞","🪟","🛋","🪑","🚽","🪠","🚿","🛁","🧴","🪒","🧹",
-            "🧺","🧻","🧼","🫧","🪣","🧽","🪤","🧰","🪜","🧲","🔭","🔬","🩺","🩻","💊","💉","🩹","🩼","🧬",
-            "🧪","🧫","🛒","💬","💭","💤","🗺","🧿","🪬","💈","⚗","🔭","🔬","🕳"
-        )),
-        EmojiCategory("❤","Symbole", listOf(
-            "❤","🧡","💛","💚","💙","🩵","💜","🖤","🩶","🤍","🤎","💔","❤‍🔥","❤‍🩹","❣","💕","💞","💓","💗","💖",
-            "💘","💝","💟","☮","✝","☪","🕉","☸","✡","🔯","🕎","☯","☦","🛐","⛎","♈","♉","♊","♋","♌",
-            "♍","♎","♏","♐","♑","♒","♓","⛔","🚫","📵","❗","❕","❓","❔","‼","⁉","🔴","🟠","🟡","🟢",
-            "🔵","🟣","⚫","⚪","🟤","🔺","🔻","🔷","🔶","🔹","🔸","🔲","🔳","🟥","🟧","🟨","🟩","🟦","🟪",
-            "⬛","⬜","🟫","🔈","🔉","🔊","📣","📢","🔔","🔕","🎵","🎶","🔇","🏁","🚩","🎌","🏴","🏳","🏳‍🌈",
-            "🏳‍⚧","🏴‍☠","♻","✅","❎","🆗","🆙","🆕","🆓","🔝","⭕","🔱","⚜","🔰"
-        )),
-        EmojiCategory("🌙","Natur", listOf(
-            "🌞","🌝","🌛","🌜","🌚","🌕","🌖","🌗","🌘","🌑","🌒","🌓","🌔","🌙","🌟","⭐","🌠","🌌","☀","⛅",
-            "🌤","🌥","☁","🌦","🌧","⛈","🌩","🌨","❄","☃","⛄","🌬","💨","🌪","🌫","🌊","🌈","☔","⛱","⚡",
-            "🔥","💧","🫧","⛰","🌋","🗻","🏔","🌾","💐","🌷","🌹","🥀","🪷","🌺","🌸","🌼","🌻","🍀","☘",
-            "🍁","🍂","🍃","🪴","🌱","🌿","🌵","🌴","🌲","🌳","🪵","🪨","🐚","🪸","🦋","🐛","🐝","🪲","🐞",
-            "🐜","🦟","🦗","🪳","🕷","🦂","🐢","🌮","🐍","🦎"
-        ))
-    )
-
     private val recentEmojis = mutableListOf<String>()
     private val PREFS_KEY    = "recent_emojis"
     private val MAX_RECENT   = 35
     private var emojiCategoryIndex = 1
+    private var emojiSearchDialog: AlertDialog? = null
+    private var emojiSearchTargetInputConnection: InputConnection? = null
 
     // Emoji scroll + fling
     private var emojiScrollOffset   = 0f
@@ -311,14 +131,11 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     // Category slide animation
     private var catDragOffset    = 0f      // live drag offset during swipe
     private var catDragActive    = false   // true while finger is dragging horizontally
-    private var catDragStartX    = 0f
     private var catDragNextIdx   = -1      // target category (pending, not yet switched)
     private var catSnapForward   = false   // true when snapping to next page
     private var catSlideOffset   = 0f      // current x offset of current page
     private var catSlideVelocity = 0f      // pixels per frame
-    private var catSlideTarget   = 0f      // target (always 0 = settled)
     private var isCatSliding     = false
-    private var catSlidePending  = -1      // next category index while animating
     private val CAT_SLIDE_FRICTION = 0.92f  // swipe snap speed (slower)
     private val catSlideRunnable = object : Runnable {
         override fun run() {
@@ -345,7 +162,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     }
 
     private fun switchEmojiCategory(newIdx: Int) {
-        if (newIdx == emojiCategoryIndex) return
+        if (newIdx !in emojiCategories.indices || newIdx == emojiCategoryIndex) return
         // Instant switch — no animation for tap
         emojiCategoryIndex = newIdx
         emojiScrollOffset = 0f
@@ -448,7 +265,6 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     private var isHovering = false   // true once finger has moved to a different key
     private val hoverNeighborLabels = mutableSetOf<String>()  // keys whose text is hidden during hover
     // Popup2: long-press mode — show neighbors or umlaut suggestions
-    private var showingPopup2 = false  // pid → (key, rect)
     // Legacy single refs for long-press popup alignment
     private var tapPopupKey:  KeyRect? = null
     private var tapPopupRect: RectF?   = null
@@ -460,7 +276,6 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     // -------------------------------------------------------------------------
     data class KeyRect(val label: String, val rect: RectF, val rowIndex: Int = 0)
     private var keyRects     = listOf<KeyRect>()
-    private var rowTops      = listOf<Float>()
     private var rowHeightVal = 0f
     private var bottomBarTop = 0f
     private var bottomBarHeight = 0f
@@ -471,7 +286,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     // Touch state
     // -------------------------------------------------------------------------
     private data class PointerState(
-        val startX: Float, val startY: Float, val startTime: Long,
+        val startX: Float, val startY: Float,
         var currentX: Float, var currentY: Float,
         var consumed: Boolean = false, var swipeHandled: Boolean = false,
         var maxRightOffset: Float = 0f
@@ -534,7 +349,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
         val upgradedRef = calcTapPopupRect(key)
         tapPopupRect = upgradedRef
         longPressPid.let { pid -> tapPopups[pid]?.let { tapPopups[pid] = Pair(it.first, upgradedRef) } }
-        showingPopup2 = true; isHovering = true  // enables neighbor display
+        isHovering = true  // enables neighbor display
         // Hide neighbor key text (same as hover)
         hoverNeighborLabels.clear()
         val lprRows = if (mode==KeyboardMode.MAIN) mainRows else if (isSymPage2) symbolRows2 else symbolRows
@@ -552,7 +367,6 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
             pointers[longPressPid]?.consumed = true
             invalidate(); return@Runnable
         }
-        val opts2 = opts
         popupOptions = opts; isDraggingPopup = true; hideRowsDuringLongPress = true
         rainbowIndex = (rainbowIndex + 1) % rainbowColors.size
         pointers[longPressPid]?.consumed = true
@@ -615,9 +429,8 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
         val pad = SIDE_PAD.toFloat()  // horizontal padding (0 = full width)
         val kbW = w - pad * 2        // usable keyboard width
         bottomBarHeight = h * 0.20f; rowHeightVal = (h - bottomBarHeight) / rows.size
-        val tops = mutableListOf<Float>()
         rows.forEachIndexed { ri, row ->
-            val y = ri * rowHeightVal; tops += y
+            val y = ri * rowHeightVal
             if (row.any { it == "SHIFT" || it == "SYM2" }) {
                 val fnW = kbW * 0.14f; val lw = (kbW - fnW*2) / row.count { it!="SHIFT"&&it!="⌫"&&it!="SYM2" }; var x = pad
                 row.forEach { lbl -> val kw = if (lbl=="SHIFT"||lbl=="⌫"||lbl=="SYM2") fnW else lw; rects += KeyRect(lbl, RectF(x,y,x+kw,y+rowHeightVal),ri); x+=kw }
@@ -626,10 +439,10 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                 row.forEachIndexed { ci,lbl -> rects += KeyRect(lbl, RectF(pad+ci*kw,y,pad+(ci+1)*kw,y+rowHeightVal),ri) }
             }
         }
-        rowTops = tops; bottomBarTop = rows.size * rowHeightVal
-        val fnW = kbW*0.13f; val midW = kbW/8f; val spW = kbW-fnW*2-midW*2; var fx = pad
-        val keys = if (mode==KeyboardMode.MAIN) listOf("SYM" to fnW,"EMOJI" to midW,"SPACE" to spW,"PUNKT" to midW,"⏎" to fnW)
-        else listOf("ABC" to fnW,"EMOJI" to midW,"SPACE" to spW,"PUNKT" to midW,"⏎" to fnW)
+        bottomBarTop = rows.size * rowHeightVal
+        val fnW = kbW*0.12f; val midW = kbW/9f; val spW = kbW-fnW*2-midW*3; var fx = pad
+        val keys = if (mode==KeyboardMode.MAIN) listOf("SYM" to fnW,"EMOJI" to midW,"CLIP" to midW,"SPACE" to spW,"PUNKT" to midW,"⏎" to fnW)
+        else listOf("ABC" to fnW,"EMOJI" to midW,"CLIP" to midW,"SPACE" to spW,"PUNKT" to midW,"⏎" to fnW)
         keys.forEach { (lbl,kw) -> rects += KeyRect(lbl, RectF(fx,bottomBarTop,fx+kw,bottomBarTop+bottomBarHeight),99); fx+=kw }
     }
 
@@ -647,9 +460,13 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                 rects += KeyRect(emojis[idx], RectF(x,y,x+emojiCellSize,y+emojiCellSize), row)
             }
         }
-        val barBtnW = w*0.12f; val catW = (w-barBtnW*2)/emojiCategories.size
+        val barBtnW = w*0.12f
+        val categoryStart = barBtnW*3f
+        val catW = if (emojiCategories.isNotEmpty()) (w-barBtnW*4f)/emojiCategories.size else 0f
         rects += KeyRect("ABC", RectF(0f,bottomBarTop,barBtnW,h.toFloat()),99)
-        emojiCategories.forEachIndexed { i,_ -> val x=barBtnW+i*catW; rects += KeyRect("ECAT_$i", RectF(x,bottomBarTop,x+catW,h.toFloat()),99) }
+        rects += KeyRect("EMOJI_SEARCH", RectF(barBtnW,bottomBarTop,barBtnW*2f,h.toFloat()),99)
+        rects += KeyRect("CLIP", RectF(barBtnW*2f,bottomBarTop,categoryStart,h.toFloat()),99)
+        emojiCategories.forEachIndexed { i,_ -> val x=categoryStart+i*catW; rects += KeyRect("ECAT_$i", RectF(x,bottomBarTop,x+catW,h.toFloat()),99) }
         rects += KeyRect("⌫", RectF(w-barBtnW,bottomBarTop,w.toFloat(),h.toFloat()),99)
     }
 
@@ -800,7 +617,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
             if (hideRowsDuringLongPress) return@forEach
             // Shift active: handled via text color + thickness below
             val lbl = getDisplayLabel(key.label)
-            val isFn = key.label in listOf("SHIFT","⌫","SYM","ABC","⏎","EMOJI","PUNKT","⬅","➡","SPACE","SYM2")
+            val isFn = key.label in listOf("SHIFT","⌫","SYM","ABC","⏎","EMOJI","CLIP","PUNKT","⬅","➡","SPACE","SYM2")
 
             // #11: Enter, Punkt, SYM get accentPaint (thicker+brighter)
             val isEnterOrPunkt = key.label in listOf("⏎","PUNKT")
@@ -810,8 +627,9 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
             if (isSym) { paintTextDim.style=Paint.Style.FILL_AND_STROKE; paintTextDim.strokeWidth=1.4f } else { paintTextDim.style=Paint.Style.FILL; paintTextDim.strokeWidth=0f }
             tp.textSize = when {
                 key.label=="SPACE" -> ts*0.6f
-                key.label=="⏎" -> ts*1.8f   // big enter symbol
+                key.label=="⏎" -> if (lbl.length == 1) ts*1.8f else ts*0.75f   // big ↵ symbol, smaller text action label
                 key.label=="PUNKT" -> ts*0.88f
+                key.label=="CLIP" -> ts*0.55f
                 isEnterOrPunkt||isSym -> ts*0.85f
                 key.label=="SHIFT" -> ts*1.5f  // wider/bigger shift symbol
                 key.label=="SYM2" -> ts*0.52f
@@ -825,7 +643,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                 paintTextAccent.strokeWidth = 2.5f
             }
             // FIX 5: Enter centered differently (large glyphs have different baseline)
-            val yOff = if (key.label=="⏎") tp.textSize*0.15f else tp.textSize*0.35f
+            val yOff = if (key.label=="⏎" && lbl.length == 1) tp.textSize*0.15f else tp.textSize*0.35f
             // FIX 1: hide text of neighbor keys during hover
             val isNeighbor = key.label in hoverNeighborLabels || key.label.lowercase() in hoverNeighborLabels
             if (!isNeighbor) {
@@ -869,7 +687,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
         tapPopups.filter { it.key in activePids && !isDraggingPopup }.forEach { (pid, pair) ->
             val (key, pr) = pair
             val lbl = getDisplayLabel(key.label)
-            val skipLabels = listOf("SHIFT","⌫","SYM","ABC","⏎","EMOJI","SPACE")
+            val skipLabels = listOf("SHIFT","⌫","SYM","ABC","⏎","EMOJI","CLIP","SPACE")
             if (lbl.isNotEmpty() && key.label !in skipLabels) {
                 val st = pointers[pid]
                 val rc2 = rainbowColors[rainbowIndex]
@@ -1038,20 +856,25 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
         // Bottom bar
         paintEmojiUi.color = Color.parseColor("#0f2333")
         canvas.drawRect(0f,bottomBarTop,w,h,paintEmojiUi)
-        val barBtnW = w*0.12f; val catW = (w-barBtnW*2)/emojiCategories.size
+        val barBtnW = w*0.12f
+        val categoryStart = barBtnW*3f
+        val catW = if (emojiCategories.isNotEmpty()) (w-barBtnW*4f)/emojiCategories.size else 0f
 
         // ABC
         paintEmojiTxt.textSize = bottomBarHeight*0.32f
         canvas.drawText("ABC",barBtnW/2f,bottomBarTop+(h-bottomBarTop)/2f+paintEmojiTxt.textSize*0.35f,paintEmojiTxt)
+        paintEmojiTxt.textSize = bottomBarHeight*0.22f
+        canvas.drawText("SEARCH",(barBtnW*1.5f),bottomBarTop+(h-bottomBarTop)/2f+paintEmojiTxt.textSize*0.35f,paintEmojiTxt)
+        canvas.drawText("CLIP",(barBtnW*2.5f),bottomBarTop+(h-bottomBarTop)/2f+paintEmojiTxt.textSize*0.35f,paintEmojiTxt)
 
         // Category tabs — #4: color-neutral, just emoji icon
         emojiCategories.forEachIndexed { i,cat ->
-            val cx = barBtnW+i*catW+catW/2f; val cy = bottomBarTop+(h-bottomBarTop)/2f
+            val cx = categoryStart+i*catW+catW/2f; val cy = bottomBarTop+(h-bottomBarTop)/2f
             if (i==emojiCategoryIndex) {
                 paintEmojiUi.color = Color.parseColor("#1a4060")
-                canvas.drawRect(barBtnW+i*catW,bottomBarTop,barBtnW+(i+1)*catW,h,paintEmojiUi)
+                canvas.drawRect(categoryStart+i*catW,bottomBarTop,categoryStart+(i+1)*catW,h,paintEmojiUi)
                 paintEmojiUi.color = rainbowColors[rainbowIndex]
-                canvas.drawRect(barBtnW+i*catW+2f,h-3f,barBtnW+(i+1)*catW-2f,h,paintEmojiUi)
+                canvas.drawRect(categoryStart+i*catW+2f,h-3f,categoryStart+(i+1)*catW-2f,h,paintEmojiUi)
             }
             paintEmoji.textSize = bottomBarHeight*0.42f
             // #4: dim non-selected tabs slightly
@@ -1080,9 +903,13 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
         }
     }
 
+    // Enter key shows the current field's action ("Search", "Done", ...), falling back to ↵
+    private val enterLabel: String
+        get() = service.getTextForImeAction(service.currentInputEditorInfo?.imeOptions ?: 0)?.toString() ?: "↵"
+
     private fun getDisplayLabel(l: String) = when(l) {
-        "SHIFT"->"⇧"; "SYM2"->if(isSymPage2)"1#!" else "=\\<"; "⌫"->"⌫"; "⏎"->"↵"
-        "SYM"->"!#1"; "ABC"->"ABC"; "SPACE"->""; "EMOJI"->"☺"; "PUNKT"->"."
+        "SHIFT"->"⇧"; "SYM2"->if(isSymPage2)"1#!" else "=\\<"; "⌫"->"⌫"; "⏎"->enterLabel
+        "SYM"->"!#1"; "ABC"->"ABC"; "CLIP"->"CLIP"; "SPACE"->""; "EMOJI"->"☺"; "PUNKT"->"."
         else->if(isShifted&&mode==KeyboardMode.MAIN) l.uppercase() else l
     }
 
@@ -1097,7 +924,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
             // This eliminates the last remaining visual delay at screen edges
             if (mode != KeyboardMode.EMOJI) {
                 val x = e.getX(0); val y = e.getY(0)
-                val skipLabels = listOf("SHIFT","⌫","SYM","ABC","⏎","EMOJI","SPACE","PUNKT")
+                val skipLabels = listOf("SHIFT","⌫","SYM","ABC","⏎","EMOJI","CLIP","SPACE","PUNKT")
                 val key = findKey(x, y)
                 if (key != null && key.label !in skipLabels) {
                     val isEdgeKey = key.rect.left < 12f || key.rect.right > width - 12f
@@ -1123,7 +950,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val x=e.getX(pi); val y=e.getY(pi)
-                pointers[pid] = PointerState(x,y,System.currentTimeMillis(),x,y)
+                pointers[pid] = PointerState(x,y,x,y)
                 if (e.actionMasked==MotionEvent.ACTION_DOWN) {
                     // New gesture: fresh ownership state (prevents stale long-press refs)
                     holdPid=pid
@@ -1136,14 +963,14 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                         tapPopups[pid]=Pair(key,tpr)
                         // Shared popup refs belong to the primary (hold-owning) pointer only
                         if (pid==holdPid) { tapPopupKey=key;tapPopupRect=calcTapPopupRect(key) }
-                        isHovering=false; showingPopup2=false
+                        isHovering=false
                         tapPopupHandler.removeCallbacks(tapPopupDismiss);invalidate()
                     }
                     if (e.actionMasked==MotionEvent.ACTION_DOWN) when {
                         key?.label=="⌫"->{isHoldingDelete=true;deleteAutoRepeatFired=false;deleteSession++;val s=deleteSession;deleteHandler.removeCallbacks(deleteRepeatRunnable);deleteHandler.postDelayed({if(isHoldingDelete&&deleteSession==s)deleteHandler.post(deleteRepeatRunnable)},500)}
                         key?.label=="SPACE"->{isHoldingSpace=true;spaceSwipeLastX=x;spaceSwiping=false;invalidate()}
                         key?.label=="⏎"->{isHoldingEnter=true;invalidate()}
-                        key!=null&&key.label !in listOf("SHIFT","SYM2","⌫","SYM","ABC","⏎","EMOJI","SPACE","PUNKT",".")->{
+                        key!=null&&key.label !in listOf("SHIFT","SYM2","⌫","SYM","ABC","⏎","EMOJI","CLIP","SPACE","PUNKT",".")->{
                             longPressKeyField=key; longPressPid=pid
                             val elapsed = System.currentTimeMillis() - dispatchDownTime
                             longPressHandler.postDelayed(longPressRunnable, (LONG_MS - elapsed).coerceAtLeast(0L))
@@ -1167,8 +994,8 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                             // Hover — use Popup2 style (higher, with neighbors)
                             val hoveredKey = findKey(st.currentX, st.currentY)
                             if (hoveredKey != null && hoveredKey.label != tapPopupKey?.label &&
-                                hoveredKey.label !in listOf("SHIFT","⌫","SYM","ABC","⏎","EMOJI","SPACE","PUNKT")) {
-                                isHovering = true; showingPopup2 = true
+                                hoveredKey.label !in listOf("SHIFT","⌫","SYM","ABC","⏎","EMOJI","CLIP","SPACE","PUNKT")) {
+                                isHovering = true
                                 val tpr = calcTapPopupRect(hoveredKey)  // Popup2: higher
                                 tapPopups[id] = Pair(hoveredKey, tpr)
                                 if (id==holdPid) { tapPopupKey = hoveredKey; tapPopupRect = tpr }
@@ -1276,7 +1103,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                     invalidate()
                     return true
                 }
-                val skipPopup = listOf("SHIFT","⌫","SYM","ABC","⏎","EMOJI","SPACE","PUNKT")
+                val skipPopup = listOf("SHIFT","⌫","SYM","ABC","⏎","EMOJI","CLIP","SPACE","PUNKT")
                 if (!st.consumed && !st.swipeHandled) {
                     val dx=abs(x-st.startX); val dy=abs(y-st.startY)
                     if (dx<TAP_PX&&dy<TAP_PX) {
@@ -1290,7 +1117,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                             if (isEdgeKey) {
                                 tapPopupHandler.removeCallbacks(tapPopupDismiss)
                                 tapPopupHandler.postDelayed(tapPopupDismiss, 80)
-                                hoverNeighborLabels.clear(); isHovering=false; showingPopup2=false
+                                hoverNeighborLabels.clear(); isHovering=false
                                 invalidate()
                                 return true
                             }
@@ -1312,7 +1139,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                 // Dismiss popup immediately on finger lift
                 tapPopups.remove(pid)
                 if (isLastUp) {
-                    hoverNeighborLabels.clear(); isHovering=false; showingPopup2=false
+                    hoverNeighborLabels.clear(); isHovering=false
                     tapPopupHandler.removeCallbacks(tapPopupDismiss); tapPopupKey=null; tapPopupRect=null
                 }
                 invalidate()
@@ -1323,7 +1150,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                 clearHoldStates(); holdPid=-1
                 isHoldingSwipeDelete=false; swipeDeletePid=-1
                 deleteAutoRepeatFired=false
-                tapPopupHandler.removeCallbacks(tapPopupDismiss);tapPopupKey=null;tapPopupRect=null;tapPopups.clear();hoverNeighborLabels.clear();isHovering=false;showingPopup2=false
+                tapPopupHandler.removeCallbacks(tapPopupDismiss);tapPopupKey=null;tapPopupRect=null;tapPopups.clear();hoverNeighborLabels.clear();isHovering=false
                 pointers.clear();closePopup()
             }
         }
@@ -1334,6 +1161,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     // Touch — Emoji
     // -------------------------------------------------------------------------
     private fun handleEmojiTouch(e: MotionEvent): Boolean {
+        if (emojiSearchDialog?.isShowing == true) return true
         val pi=e.actionIndex
         val pid=e.getPointerId(pi)
         val x=e.getX(pi); val y=e.getY(pi)
@@ -1403,10 +1231,9 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                 val dy = y - lastScrollY
                 // Detect direction once
                 if (!emojiTouchScrolling && !catDragActive && abs(totalDx) > TAP_PX) {
-                    if (abs(totalDx) > abs(totalDy) * 0.8f) {
+                    if (abs(totalDx) > abs(totalDy) * 0.8f && emojiCategories.isNotEmpty()) {
                         // Horizontal swipe — start category drag
                         catDragActive = true
-                        catDragStartX = emojiTouchStartX
                         catDragNextIdx = if (totalDx < 0) (emojiCategoryIndex+1).coerceAtMost(emojiCategories.size-1)
                         else (emojiCategoryIndex-1).coerceAtLeast(0)
                         emojiLongPressHandler.removeCallbacksAndMessages(null)
@@ -1477,12 +1304,18 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
 
     private fun handleEmojiTap(x: Float, y: Float) {
         if (y>bottomBarTop) {
-            val barBtnW=width*0.12f; val catW=(width-barBtnW*2)/emojiCategories.size
+            val barBtnW=width*0.12f
+            val categoryStart = barBtnW*3f
+            val categoryCount = emojiCategories.size
+            val catW = if (categoryCount > 0) (width-barBtnW*4f)/categoryCount else 0f
             when {
                 x<barBtnW -> switchMode(KeyboardMode.MAIN)
+                x<barBtnW*2f -> showEmojiSearch()
+                x<categoryStart -> handleClipboardKey()
                 x>width-barBtnW -> { if (!deleteAutoRepeatFired) service.deleteEmojiChar() }
+                categoryCount == 0 -> Unit
                 else -> {
-                    val idx=((x-barBtnW)/catW).toInt().coerceIn(0,emojiCategories.size-1)
+                    val idx=((x-categoryStart)/catW).toInt().coerceIn(0,categoryCount-1)
                     if (idx!=emojiCategoryIndex) switchEmojiCategory(idx)
                 }
             }
@@ -1495,31 +1328,147 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
         }
     }
 
-    private fun sendEmojiWithAutoSpace(toSend: String) {
-        val ic = service.currentInputConnection
+    private fun sendEmojiWithAutoSpace(
+        toSend: String,
+        inputConnection: InputConnection? = service.currentInputConnection
+    ) {
+        val ic = inputConnection
         // Auto-space logic: if text already ends with emoji (+space), keep emojis packed
         val before = ic?.getTextBeforeCursor(4, 0)?.toString() ?: ""
-        // Use the shared emoji ranges so BMP emoji (⚡❤✨) pack like supplementary ones
-        val lastIsEmoji = before.isNotEmpty() && (
-                service.isEmojiAt(before, before.length) ||
-                (before.last() == ' ' && before.length >= 2 && service.isEmojiAt(before, before.length - 1)))
+        // Shared emoji ranges, so BMP emoji (⚡❤✨) pack like supplementary ones
+        val lastIsEmoji = EmojiText.lastIsEmojiBefore(before)
         if (before.endsWith(" ") && lastIsEmoji) ic?.deleteSurroundingText(1, 0)
-        service.commitText(toSend)
+        ic?.commitText(toSend, 1)
         // Add space after emoji
-        service.commitText(" ")
+        ic?.commitText(" ", 1)
         saveRecentEmoji(toSend)
     }
 
-    private fun stripSkinTone(s: String): String {
-        val sb = StringBuilder()
-        var i = 0
-        while (i < s.length) {
-            val cp = s.codePointAt(i)
-            if (cp !in 0x1F3FB..0x1F3FF) sb.appendCodePoint(cp)
-            i += Character.charCount(cp)
+    private fun showEmojiSearch() {
+        if (emojiSearchDialog != null) return
+        emojiLongPressHandler.removeCallbacksAndMessages(null)
+        emojiScrollVelocity = 0f
+        emojiTouchScrolling = false
+        emojiGesturePid = -1
+        showingEmojiPopup = false
+        isDraggingEmojiPopup = false
+        isHoldingDelete = false
+        deleteAutoRepeatFired = false
+        deleteHandler.removeCallbacks(deleteRepeatEmojiRunnable)
+        emojiSearchTargetInputConnection = service.currentInputConnection
+
+        val density = resources.displayMetrics.density
+        val padding = (16 * density).toInt()
+        val input = EditText(context).apply {
+            hint = "Search emojis"
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
         }
-        return sb.toString()
+        val status = TextView(context).apply {
+            textSize = 14f
+            setPadding(0, padding / 2, 0, padding / 2)
+        }
+        val adapter = ArrayAdapter<String>(
+            context, android.R.layout.simple_list_item_1, mutableListOf<String>()
+        )
+        val listHeight = (resources.displayMetrics.heightPixels * 0.45f).toInt()
+            .coerceAtLeast((180 * density).toInt())
+        val list = ListView(context).apply {
+            this.adapter = adapter
+            dividerHeight = 0
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, listHeight
+            )
+            setOnItemClickListener { _, _, position, _ ->
+                val emoji = adapter.getItem(position) ?: return@setOnItemClickListener
+                val targetIc = emojiSearchTargetInputConnection
+                val toSend = if (emoji in skinToneBase) withSkinTone(emoji, defaultSkinTone) else emoji
+                emojiSearchDialog?.dismiss()
+                sendEmojiWithAutoSpace(toSend, targetIc)
+                rainbowIndex = (rainbowIndex + 1) % rainbowColors.size
+            }
+        }
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, padding, padding, padding)
+            addView(
+                input,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            addView(
+                status,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            addView(list, list.layoutParams)
+        }
+
+        fun updateResults(query: String) {
+            val matches = EmojiSearch.search(
+                emojiCategories.map { it.name to it.emojis }, query
+            )
+            adapter.clear()
+            adapter.addAll(matches)
+            status.text = when {
+                query.isBlank() -> "Type a name or keyword"
+                matches.isEmpty() -> "No matching emojis"
+                else -> "${matches.size} matching emojis"
+            }
+        }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                updateResults(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        updateResults("")
+
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("Search emojis")
+            .setView(content)
+            .setNegativeButton("Cancel", null)
+            .create()
+        emojiSearchDialog = dialog
+        dialog.window?.apply {
+            setType(WindowManager.LayoutParams.TYPE_INPUT_METHOD_DIALOG)
+            setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            )
+            val token = service.window?.window?.attributes?.token
+                ?: service.window?.window?.decorView?.windowToken
+            if (token != null) attributes.token = token
+        }
+        dialog.setOnShowListener {
+            input.requestFocus()
+            val imm = context.getSystemService(InputMethodManager::class.java)
+            imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }
+        dialog.setOnDismissListener {
+            emojiSearchDialog = null
+            emojiSearchTargetInputConnection = null
+            post {
+                if (!isAttachedToWindow) return@post
+                service.requestShowSelf(InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+        try {
+            dialog.show()
+        } catch (e: RuntimeException) {
+            emojiSearchDialog = null
+            emojiSearchTargetInputConnection = null
+            android.util.Log.w("KeyboardView", "Unable to show emoji search", e)
+        }
     }
+
+    private fun stripSkinTone(s: String): String = EmojiText.stripSkinTone(s)
 
     // Commit a skin-tone variant: replace the base emoji if it sits right before the cursor,
     // otherwise append like a normal tap. Remembers the tone as the new default (B5).
@@ -1556,7 +1505,14 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
         return currentEmojiList().getOrNull(row*EMOJI_COLS+col)
     }
 
-    private fun closePopup() { popupOptions=emptyList();popupRects=emptyList();isDraggingPopup=false;hideRowsDuringLongPress=false;showingPopup2=false;isHovering=false;hoverNeighborLabels.clear();tapPopups.clear();tapPopupKey=null;tapPopupRect=null;invalidate() }
+    private fun closePopup() { popupOptions=emptyList();popupRects=emptyList();isDraggingPopup=false;hideRowsDuringLongPress=false;isHovering=false;hoverNeighborLabels.clear();tapPopups.clear();tapPopupKey=null;tapPopupRect=null;invalidate() }
+
+    private fun handleClipboardKey() {
+        if (emojiSearchDialog?.isShowing == true) return
+        service.handleClipboardKey()
+        rainbowIndex=(rainbowIndex+1)%rainbowColors.size
+        invalidate()
+    }
 
     private fun handleKeyPress(label: String) {
         when (label) {
@@ -1578,6 +1534,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
             "ABC"   -> { isSymPage2=false; switchMode(KeyboardMode.MAIN) }
             "SPACE" -> { service.commitText(" "); rainbowIndex=(rainbowIndex+1)%rainbowColors.size; isHoldingSpace=false; if(mode==KeyboardMode.SYMBOLS) switchMode(KeyboardMode.MAIN) else invalidate() }
             "EMOJI" -> switchMode(KeyboardMode.EMOJI)
+            "CLIP"  -> handleClipboardKey()
             "SYM2"  -> { isSymPage2=!isSymPage2; buildKeyRects(width,height); invalidate() }
             "PUNKT" -> { service.commitText("."); rainbowIndex=(rainbowIndex+1)%rainbowColors.size }
             else    -> { val txt=if(isShifted&&mode==KeyboardMode.MAIN)label.uppercase() else label; service.commitText(txt); rainbowIndex=(rainbowIndex+1)%rainbowColors.size; if(isShifted&&!isCapsLock){isShifted=false;invalidate()} else invalidate() }
@@ -1590,6 +1547,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     private var pendingModeAfterClose: KeyboardMode? = null
 
     private fun switchMode(m: KeyboardMode) {
+        emojiSearchDialog?.dismiss()
         emojiSlideAnimator?.cancel()
         if (m == KeyboardMode.EMOJI) {
             mode = m; emojiScrollOffset=0f; buildKeyRects(width,height)
@@ -1619,6 +1577,13 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
             mode=m; emojiScrollOffset=0f; buildKeyRects(width,height); invalidate()
         }
     }
+    override fun onDetachedFromWindow() {
+        emojiSearchDialog?.dismiss()
+        emojiSearchDialog = null
+        emojiSearchTargetInputConnection = null
+        super.onDetachedFromWindow()
+    }
+
     fun resetToMain() { if (mode != KeyboardMode.MAIN) switchMode(KeyboardMode.MAIN) }
     fun toggleSymbols() = switchMode(if(mode==KeyboardMode.SYMBOLS) KeyboardMode.MAIN else KeyboardMode.SYMBOLS)
     fun showEmojiMode() = switchMode(KeyboardMode.EMOJI)
