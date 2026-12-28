@@ -570,7 +570,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     // -------------------------------------------------------------------------
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val desired = (w * 0.75f).toInt()
+        val desired = (w * 0.75f).toInt() + paddingBottom
         val h = when (MeasureSpec.getMode(heightMeasureSpec)) {
             MeasureSpec.EXACTLY -> MeasureSpec.getSize(heightMeasureSpec)
             MeasureSpec.AT_MOST -> desired.coerceAtMost(MeasureSpec.getSize(heightMeasureSpec))
@@ -600,7 +600,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
 
     private fun buildMainRects(rects: MutableList<KeyRect>, w: Int, h: Int) {
         val rows = if (mode == KeyboardMode.MAIN) mainRows else if (isSymPage2) symbolRows2 else symbolRows
-        val pad = SIDE_PAD.toFloat()  // horizontal padding to escape HyperOS edge gesture zone
+        val pad = SIDE_PAD.toFloat()  // horizontal padding (0 = full width)
         val kbW = w - pad * 2        // usable keyboard width
         bottomBarHeight = h * 0.20f; rowHeightVal = (h - bottomBarHeight) / rows.size
         val tops = mutableListOf<Float>()
@@ -624,7 +624,8 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     private fun buildEmojiRects(rects: MutableList<KeyRect>, w: Int, h: Int) {
         bottomBarHeight = h * 0.15f; bottomBarTop = h - bottomBarHeight  // slightly larger
         emojiGridTop = 0f; emojiCellSize = w.toFloat() / EMOJI_COLS
-        emojiRowHeight = emojiCellSize * 1.05f  // larger row spacing
+        // Cap row height so tablets/landscape don't get giant emoji rows
+        emojiRowHeight = minOf(emojiCellSize * 1.05f, 80f * resources.displayMetrics.density)
         val emojis = currentEmojiList()
         val visRows = ((bottomBarTop / emojiRowHeight) + 2).toInt()
         for (row in 0 until visRows) {

@@ -2,8 +2,8 @@ package com.orthokey.app
 
 import android.graphics.Color
 import android.inputmethodservice.InputMethodService
-import android.os.Build
 import android.view.View
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 
@@ -25,9 +25,13 @@ class OrthoKeyService : InputMethodService() {
         )
         wrapper.addView(keyboardView, params)
         wrapper.setBackgroundColor(Color.parseColor("#0D1520"))
-        val navBarHeight = getNavigationBarHeight()
-        val extraPadding = (resources.displayMetrics.density * 28).toInt()
-        wrapper.setPadding(0, 0, 0, navBarHeight + extraPadding)
+        // Android 15+ edge-to-edge: pad by the actual system-bar inset. Reads 0 when the
+        // system already places the IME window above the nav area, and the real height
+        // when an OEM extends the window into gesture/nav regions — no device hacks.
+        wrapper.setOnApplyWindowInsetsListener { v, insets ->
+            v.setPadding(0, 0, 0, insets.getInsets(WindowInsets.Type.systemBars()).bottom)
+            insets
+        }
         return wrapper
     }
 
@@ -35,11 +39,6 @@ class OrthoKeyService : InputMethodService() {
         super.onWindowShown()
         if (::keyboardView.isInitialized) keyboardView.resetToMain()
         window?.window?.setWindowAnimations(0)
-    }
-
-    private fun getNavigationBarHeight(): Int {
-        val resourceId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        return if (resourceId > 0) resources.getDimensionPixelSize(resourceId) else 0
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
