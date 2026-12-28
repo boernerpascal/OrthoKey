@@ -54,7 +54,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
         "👎","✊","👊","🤛","🤜","👏","🙌","🫶","👐","🤲","🤝","🙏","✍","💅",
         "🤳","💪","🦵","🦶","👂","🦻","👃",
         // People
-        "👶","🧒","👦","👧","🧑","👱","👨","🧔","👩","🧓","👴","👵",
+        "👶","🧒","👦","👧","🧑","👱","👱‍♂️","👱‍♀️","👨","🧔","🧔‍♂️","🧔‍♀️","👩","🧓","👴","👵",
         "🙍","🙎","🙅","🙆","💁","🙋","🧏","🙇","🤦","🤷",
         "💆","💇","🚶","🧍","🧎","🏃","💃","🕺",
         "🧖","🧗","🏋","🤸","⛹","🤺","🏊","🚣","🧘","🛀","🛌",
@@ -479,6 +479,9 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     private val pointers = mutableMapOf<Int, PointerState>()
     private val longPressHandler = Handler(Looper.getMainLooper())
     private var longPressPid = -1
+    private var holdPid = -1          // pointer owning delete/space/enter holds
+    private var swipeDeletePid = -1   // pointer that triggered swipe-delete repeat
+    private var emojiGesturePid = -1  // pointer owning the current emoji-mode gesture
     private var longPressKeyField: KeyRect? = null
     private val LONG_MS  = 130L
     private val SWIPE_PX = 65f
@@ -508,6 +511,15 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
             swipeDeleteInterval = (swipeDeleteInterval - 80L).coerceAtLeast(150L)
             deleteHandler.postDelayed(this, swipeDeleteInterval)
         }
+    }
+
+    // Clear delete/space/enter hold state and their repeat callbacks (owner scoped by holdPid)
+    private fun clearHoldStates() {
+        isHoldingDelete=false; isHoldingSwipeDelete=false
+        deleteHandler.removeCallbacks(deleteRepeatRunnable); deleteHandler.removeCallbacks(deleteRepeatWordRunnable)
+        if (isHoldingSpace) { isHoldingSpace=false; spaceSwiping=false }
+        if (isHoldingEnter) isHoldingEnter=false
+        invalidate()
     }
 
     private val longPressRunnable = Runnable {
@@ -570,7 +582,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     // -------------------------------------------------------------------------
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val desired = (w * 0.75f).toInt() + paddingBottom
+        val desired = (w * 0.75f).toInt()
         val h = when (MeasureSpec.getMode(heightMeasureSpec)) {
             MeasureSpec.EXACTLY -> MeasureSpec.getSize(heightMeasureSpec)
             MeasureSpec.AT_MOST -> desired.coerceAtMost(MeasureSpec.getSize(heightMeasureSpec))
@@ -1112,12 +1124,18 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val x=e.getX(pi); val y=e.getY(pi)
                 pointers[pid] = PointerState(x,y,System.currentTimeMillis(),x,y)
+                if (e.actionMasked==MotionEvent.ACTION_DOWN) {
+                    // New gesture: fresh ownership state (prevents stale long-press refs)
+                    holdPid=pid
+                    longPressKeyField=null; longPressPid=-1
+                }
                 if (!isDraggingPopup) {
                     val key=findKey(x,y)
                     if (key!=null) {
                         val tpr=calcPopup1Rect(key)  // Popup1: lower, immediate
                         tapPopups[pid]=Pair(key,tpr)
-                        tapPopupKey=key;tapPopupRect=calcTapPopupRect(key)  // popup2 ref stays higher
+                        // Shared popup refs belong to the primary (hold-owning) pointer only
+                        if (pid==holdPid) { tapPopupKey=key;tapPopupRect=calcTapPopupRect(key) }
                         isHovering=false; showingPopup2=false
                         tapPopupHandler.removeCallbacks(tapPopupDismiss);invalidate()
                     }
@@ -1153,7 +1171,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                                 isHovering = true; showingPopup2 = true
                                 val tpr = calcTapPopupRect(hoveredKey)  // Popup2: higher
                                 tapPopups[id] = Pair(hoveredKey, tpr)
-                                tapPopupKey = hoveredKey; tapPopupRect = tpr
+                                if (id==holdPid) { tapPopupKey = hoveredKey; tapPopupRect = tpr }
                                 rainbowIndex = (rainbowIndex + 1) % rainbowColors.size
                                 // Track neighbors to hide their text
                                 hoverNeighborLabels.clear()
@@ -1170,18 +1188,18 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                                 }
                             } else if (hoveredKey == null) {
                                 tapPopups.remove(id)
-                                tapPopupKey = null; tapPopupRect = null
+                                if (id==holdPid) { tapPopupKey = null; tapPopupRect = null }
                                 hoverNeighborLabels.clear()
                             }
                         }
                     }
-                    // Space swipe → move cursor
-                    if (isHoldingSpace && !spaceSwiping && abs(st.currentX - st.startX) > TAP_PX) {
+                    // Space swipe → move cursor (only the hold-owning pointer may drive it)
+                    if (id==holdPid && isHoldingSpace && !spaceSwiping && abs(st.currentX - st.startX) > TAP_PX) {
                         spaceSwiping = true
                         st.consumed = true
                         spaceSwipeLastX = st.currentX
                     }
-                    if (spaceSwiping) {
+                    if (spaceSwiping && id==holdPid) {
                         val delta = st.currentX - spaceSwipeLastX
                         if (abs(delta) >= CURSOR_STEP_PX) {
                             val steps = (delta / CURSOR_STEP_PX).toInt()
@@ -1189,7 +1207,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                             if (ic != null) {
                                 // Use getExtractedText to find cursor position and clamp to text bounds
                                 val extracted = ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
-                                if (extracted != null && extracted.selectionStart >= 0) {
+                                if (extracted != null && extracted.selectionStart >= 0 && extracted.text != null) {
                                     val textLen = extracted.text?.length ?: 0
                                     val curPos = extracted.startOffset + extracted.selectionStart
                                     val newPos = (curPos + steps).coerceIn(0, textLen)
@@ -1208,7 +1226,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                         st.swipeHandled=true;st.consumed=true;tapPopups.clear();tapPopupKey=null;tapPopupRect=null
                         service.deleteWord()
                         // Start repeating word delete while finger stays held
-                        isHoldingSwipeDelete=true
+                        isHoldingSwipeDelete=true; swipeDeletePid=id
                         swipeDeleteInterval = 600L
                         deleteHandler.postDelayed(deleteRepeatWordRunnable, 600)
                     }
@@ -1217,15 +1235,18 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 val x=e.getX(pi); val y=e.getY(pi); val st=pointers.remove(pid)?:return true
-                if (e.actionMasked != MotionEvent.ACTION_UP) {
-                    // B3: secondary finger lift — drop only its own popup, no key press, no shared-state changes
-                    tapPopups.remove(pid)
-                    invalidate()
-                    return true
+                val isLastUp = e.actionMasked == MotionEvent.ACTION_UP
+
+                // Per-pointer ownership: each lifted pointer cleans up only its own state,
+                // so a first-lifted finger still commits its key and never cancels another
+                // finger's hold or long-press.
+                if (pid == longPressPid) longPressHandler.removeCallbacks(longPressRunnable)
+                if (pid == holdPid) { clearHoldStates(); holdPid=-1 }
+                if (pid == swipeDeletePid) {
+                    isHoldingSwipeDelete=false; swipeDeletePid=-1
+                    deleteHandler.removeCallbacks(deleteRepeatWordRunnable)
                 }
-                longPressHandler.removeCallbacks(longPressRunnable)
-                isHoldingDelete=false; isHoldingSwipeDelete=false; deleteHandler.removeCallbacks(deleteRepeatRunnable); deleteHandler.removeCallbacks(deleteRepeatWordRunnable); if(isHoldingSpace){isHoldingSpace=false;spaceSwiping=false;invalidate()}; if(isHoldingEnter){isHoldingEnter=false;invalidate()}
-                if (isDraggingPopup) {
+                if (isDraggingPopup && pid == longPressPid) {
                     val key=longPressKeyField
                     if (key!=null) {
                         // Compute hi same way as draw: which option is highlighted?
@@ -1250,7 +1271,10 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                         }
                         rainbowIndex=(rainbowIndex+1)%rainbowColors.size
                     }
-                    closePopup(); tapPopupKey=null; tapPopupRect=null; return true
+                    longPressKeyField=null; longPressPid=-1
+                    closePopup(); tapPopupKey=null; tapPopupRect=null
+                    invalidate()
+                    return true
                 }
                 val skipPopup = listOf("SHIFT","⌫","SYM","ABC","⏎","EMOJI","SPACE","PUNKT")
                 if (!st.consumed && !st.swipeHandled) {
@@ -1284,14 +1308,23 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                     handleKeyPress(target.label)
                     longPressKeyField = null
                 }
+                if (pid == longPressPid) { longPressKeyField=null; longPressPid=-1 }
                 // Dismiss popup immediately on finger lift
                 tapPopups.remove(pid)
-                hoverNeighborLabels.clear(); isHovering=false; showingPopup2=false
-                tapPopupHandler.removeCallbacks(tapPopupDismiss); tapPopupKey=null; tapPopupRect=null; invalidate()
+                if (isLastUp) {
+                    hoverNeighborLabels.clear(); isHovering=false; showingPopup2=false
+                    tapPopupHandler.removeCallbacks(tapPopupDismiss); tapPopupKey=null; tapPopupRect=null
+                }
+                invalidate()
             }
             MotionEvent.ACTION_CANCEL -> {
-                longPressHandler.removeCallbacks(longPressRunnable);isHoldingDelete=false;deleteHandler.removeCallbacks(deleteRepeatRunnable)
-                tapPopupHandler.removeCallbacks(tapPopupDismiss);tapPopupKey=null;tapPopupRect=null;tapPopups.clear();hoverNeighborLabels.clear();isHovering=false;showingPopup2=false;isHoldingSwipeDelete=false;deleteHandler.removeCallbacks(deleteRepeatWordRunnable);pointers.clear();closePopup()
+                longPressHandler.removeCallbacks(longPressRunnable)
+                longPressKeyField=null; longPressPid=-1
+                clearHoldStates(); holdPid=-1
+                isHoldingSwipeDelete=false; swipeDeletePid=-1
+                deleteAutoRepeatFired=false
+                tapPopupHandler.removeCallbacks(tapPopupDismiss);tapPopupKey=null;tapPopupRect=null;tapPopups.clear();hoverNeighborLabels.clear();isHovering=false;showingPopup2=false
+                pointers.clear();closePopup()
             }
         }
         return true
@@ -1302,6 +1335,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
     // -------------------------------------------------------------------------
     private fun handleEmojiTouch(e: MotionEvent): Boolean {
         val pi=e.actionIndex
+        val pid=e.getPointerId(pi)
         val x=e.getX(pi); val y=e.getY(pi)
         if (showingEmojiPopup) {
             when (e.actionMasked) {
@@ -1310,11 +1344,16 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                     invalidate()
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                    val selIdx = bestEmojiPopupIdx(emojiCurrentFingerX)
-                    if (selIdx >= 0) commitSkinTone(emojiPopupOpts[selIdx], selIdx)
-                    showingEmojiPopup=false; isDraggingEmojiPopup=false
-                    emojiTouchScrolling=false; emojiScrollVelocity=0f
-                    invalidate()
+                    // Only the gesture-owning finger commits/closes the popup; a secondary
+                    // lift leaves it open for the owner.
+                    if (pid == emojiGesturePid) {
+                        val selIdx = bestEmojiPopupIdx(emojiCurrentFingerX)
+                        if (selIdx >= 0) commitSkinTone(emojiPopupOpts[selIdx], selIdx)
+                        showingEmojiPopup=false; isDraggingEmojiPopup=false
+                        emojiTouchScrolling=false; emojiScrollVelocity=0f
+                        emojiGesturePid=-1
+                        invalidate()
+                    }
                 }
             }
             return true
@@ -1327,6 +1366,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
             MotionEvent.ACTION_DOWN -> {
                 // C1: stop any running fling/slide by zeroing state (postOnAnimation runnables self-terminate)
                 emojiScrollVelocity=0f; isCatSliding=false; catSlideOffset=0f; catSlideVelocity=0f
+                emojiGesturePid=pid
                 emojiTouchStartX=x; emojiTouchStartY=y; lastScrollY=y; lastScrollTime=System.currentTimeMillis(); emojiTouchScrolling=false
                 if (y in emojiGridTop..bottomBarTop) {
                     emojiLongPressX=x; emojiLongPressY=y
@@ -1391,6 +1431,9 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                 lastScrollY=y; lastScrollTime=System.currentTimeMillis()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                // Secondary finger lift: nothing to clean up (its tap was handled on POINTER_DOWN)
+                if (pid != emojiGesturePid) return true
+                emojiGesturePid=-1
                 emojiLongPressHandler.removeCallbacksAndMessages(null)
                 isHoldingDelete=false; deleteHandler.removeCallbacks(deleteRepeatEmojiRunnable)
                 if (catDragActive) {
@@ -1426,7 +1469,7 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
                 isHoldingDelete=false; deleteHandler.removeCallbacks(deleteRepeatEmojiRunnable); deleteAutoRepeatFired=false
                 emojiScrollVelocity=0f; isDraggingEmojiPopup=false; showingEmojiPopup=false
                 isCatSliding=false; catSlideOffset=0f; catSlideVelocity=0f
-                catDragActive=false; catDragOffset=0f; catDragNextIdx=-1; invalidate()
+                catDragActive=false; catDragOffset=0f; catDragNextIdx=-1; emojiGesturePid=-1; invalidate()
             }
         }
         return true
@@ -1456,8 +1499,10 @@ class KeyboardView(private val service: OrthoKeyService) : View(service) {
         val ic = service.currentInputConnection
         // Auto-space logic: if text already ends with emoji (+space), keep emojis packed
         val before = ic?.getTextBeforeCursor(4, 0)?.toString() ?: ""
-        val lastIsEmoji = before.isNotEmpty() && (before.last().code >= 0xD800 ||
-                (before.last() == ' ' && before.length >= 2 && before[before.length-2].code >= 0xD800))
+        // Use the shared emoji ranges so BMP emoji (⚡❤✨) pack like supplementary ones
+        val lastIsEmoji = before.isNotEmpty() && (
+                service.isEmojiAt(before, before.length) ||
+                (before.last() == ' ' && before.length >= 2 && service.isEmojiAt(before, before.length - 1)))
         if (before.endsWith(" ") && lastIsEmoji) ic?.deleteSurroundingText(1, 0)
         service.commitText(toSend)
         // Add space after emoji

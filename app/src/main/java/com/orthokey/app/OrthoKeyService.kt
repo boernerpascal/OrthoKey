@@ -25,11 +25,13 @@ class OrthoKeyService : InputMethodService() {
         )
         wrapper.addView(keyboardView, params)
         wrapper.setBackgroundColor(Color.parseColor("#0D1520"))
-        // Android 15+ edge-to-edge: pad by the actual system-bar inset. Reads 0 when the
+        // Android 15+ edge-to-edge: pad by the actual navigation-bar inset. Reads 0 when the
         // system already places the IME window above the nav area, and the real height
         // when an OEM extends the window into gesture/nav regions — no device hacks.
+        // Only re-pad on change to avoid layout/insets feedback loops.
         wrapper.setOnApplyWindowInsetsListener { v, insets ->
-            v.setPadding(0, 0, 0, insets.getInsets(WindowInsets.Type.systemBars()).bottom)
+            val bottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+            if (v.paddingBottom != bottom) v.setPadding(0, 0, 0, bottom)
             insets
         }
         return wrapper
@@ -48,7 +50,7 @@ class OrthoKeyService : InputMethodService() {
     fun commitText(text: String) { currentInputConnection?.commitText(text, 1) }
 
     // Returns true if the string ending at `end` contains an emoji sequence at that position
-    private fun isEmojiAt(s: String, end: Int): Boolean {
+    internal fun isEmojiAt(s: String, end: Int): Boolean {
         if (end <= 0) return false
         return isEmojiCodePoint(Character.codePointBefore(s, end))
     }
@@ -132,7 +134,8 @@ class OrthoKeyService : InputMethodService() {
         val opts = currentInputEditorInfo?.imeOptions ?: 0
         val action = opts and EditorInfo.IME_MASK_ACTION
         if (action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_GO
-            || action == EditorInfo.IME_ACTION_NEXT || action == EditorInfo.IME_ACTION_SEND) {
+            || action == EditorInfo.IME_ACTION_NEXT || action == EditorInfo.IME_ACTION_SEND
+            || action == EditorInfo.IME_ACTION_DONE || action == EditorInfo.IME_ACTION_PREVIOUS) {
             ic.performEditorAction(action)
         } else {
             val newline = "\n"
